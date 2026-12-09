@@ -1,0 +1,20 @@
+# Prometheus configuration for DDoS Detection System
+# Scrapes metrics from the main application
+
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: []
+
+rule_files: []
+
+scrape_configs:
+  - job_name: 'ddos-detection'
+    static_configs:
+      - targets: ['ddos-detection:5000']
+    metrics_path: '/metrics'
+    scrape_interval: 10s

@@ -1,0 +1,17 @@
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      runtime-dependencies:
+        applies-to: version-updates
+        dependency-type: production
+      dev-dependencies:
+        applies-to: version-updates
+        dependency-type: development
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

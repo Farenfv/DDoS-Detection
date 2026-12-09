@@ -1,44 +1,42 @@
 # PowerShell script to start DDoS Detection System
 
-Write-Host "Starting DDoS Detection System..." -ForegroundColor Green
-Write-Host ""
-
-# Change to the directory where this script is located
 Set-Location -Path $PSScriptRoot
 
-# Check if Python is installed
+Write-Host "Starting DDoS Detection System..." -ForegroundColor Green
+
 try {
     $pythonVersion = python --version 2>&1
-    Write-Host "✓ Python found: $pythonVersion" -ForegroundColor Green
+    Write-Host "Found $pythonVersion" -ForegroundColor Green
 } catch {
-    Write-Host "✗ Error: Python is not installed or not in PATH" -ForegroundColor Red
-    Write-Host "Please install Python 3.8+ and try again" -ForegroundColor Yellow
+    Write-Host "Error: Python 3.10+ is not installed or not in PATH" -ForegroundColor Red
     Read-Host "Press Enter to exit"
     exit 1
 }
 
-# Check if requirements are installed
-Write-Host "Checking dependencies..." -ForegroundColor Yellow
-if (Test-Path "requirements.txt") {
-    pip install -r requirements.txt
-} else {
-    Write-Host "Warning: requirements.txt not found in current directory" -ForegroundColor Yellow
-    Write-Host "Current directory: $(Get-Location)" -ForegroundColor Yellow
+if (-not (Test-Path ".venv")) {
+    Write-Host "Creating virtual environment..." -ForegroundColor Yellow
+    python -m venv .venv
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "Failed to create virtual environment" -ForegroundColor Red
+        Read-Host "Press Enter to exit"
+        exit 1
+    }
+}
+
+. .\.venv\Scripts\Activate.ps1
+pip install -q -e .
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "Failed to install dependencies" -ForegroundColor Red
+    Read-Host "Press Enter to exit"
+    exit 1
 }
 
 Write-Host ""
-Write-Host "Starting application..." -ForegroundColor Green
 Write-Host "Web interface will be available at: http://localhost:5000" -ForegroundColor Cyan
-Write-Host "Press Ctrl+C to stop the application" -ForegroundColor Yellow
+Write-Host "Press Ctrl+C to stop the application." -ForegroundColor Yellow
+Write-Host "For live packet capture, run this script as Administrator." -ForegroundColor Yellow
 Write-Host ""
 
-# Start the application
-if (Test-Path "ddos_detection.py") {
-    python ddos_detection.py
-} else {
-    Write-Host "Error: ddos_detection.py not found in current directory" -ForegroundColor Red
-    Write-Host "Current directory: $(Get-Location)" -ForegroundColor Yellow
-    Write-Host "Please ensure you're running this from the correct folder" -ForegroundColor Yellow
-}
+python -m ddos_detection @args
 
 Read-Host "Press Enter to exit"

@@ -1,79 +1,176 @@
-"""
-Unit tests for DDoS detection engine.
-"""
+"""Detector behaviour: thresholds, baselines, ML."""
 
-import unittest
-import time
-from unittest.mock import Mock, patch
-import numpy as np
-
-from src.core.detector import DDoSDetector, TrafficFeatures, DetectionResult
+from ddos_detection.config import Config
+from ddos_detection.core.detector import AnomalyModel, DDoSDetector, feature_vector, threat_level
+from ddos_detection.core.traffic import PacketEvent, SourceFeatures, TrafficTracker
 
 
-class TestDDoSDetector(unittest.TestCase):
-    """Test cases for DDoS detection engine."""
-    
-    def setUp(self):
-        """Set up test fixtures."""
-        self.detector = DDoSDetector()
-        
-    def test_extract_features_valid_packets(self):
-        """Test feature extraction with valid packet data."""
-        packets = [
-            {'timestamp': time.time(), 'size': 64, 'src_port': 80, 'dst_port': 443},
-            {'timestamp': time.time(), 'size': 128, 'src_port': 80, 'dst_port': 443},
-            {'timestamp': time.time(), 'size': 256, 'src_port': 443, 'dst_port': 80}
-        ]
-        
-        features = self.detector.extract_features('192.168.1.1', packets, time.time())
-        
-        self.assertIsInstance(features, TrafficFeatures)
-        self.assertGreater(features.request_count, 0)
-        self.assertGreater(features.request_rate, 0)
-        self.assertGreater(features.avg_packet_size, 0)
-        
-    def test_extract_features_empty_packets(self):
-        """Test feature extraction with empty packet list."""
-        features = self.detector.extract_features('192.168.1.1', [], time.time())
-        self.assertIsNone(features)
-        
-    def test_detect_anomaly_normal_traffic(self):
-        """Test anomaly detection with normal traffic patterns."""
-        features = TrafficFeatures(
-            request_rate=10.0,
-            request_count=100,
-            avg_packet_size=64.0,
-            unique_ports=2,
-            time_variance=0.1,
-            burst_score=0.2
+def make_detector(**overrides):
+    config = Config(
+        time_window=1,
+        history_window=60,
+        rate_threshold=10.0,
+        global_rate_threshold=50.0,
+        global_source_threshold=5,
+        log_to_file=False,
+    )
+    for name, value in overrides.items():
+        setattr(config, name, value)
+    return DDoSDetector(config)
+
+
+def run_tick(detector, tracker, now, source_rates):
+    """Record one second of traffic and run the detector on it."""
+    for ip, rate in source_rates.items():
+        for _ in range(int(rate)):
+            tracker.record(
+                PacketEvent(src_ip=ip, dst_ip="192.168.1.50", dst_port=80, size=60), now=now
+            )
+    sources, global_ = tracker.snapshot(now)
+    return detector.evaluate(sources, global_, now)
+
+
+def make_tracker(**overrides):
+    tracker = TrafficTracker(Config(time_window=1, history_window=60, log_to_file=False))
+    tracker.add_local_network("192.168.1.50")
+    return tracker
+
+
+def test_quiet_traffic_produces_no_detections():
+    detector = make_detector()
+    tracker = make_tracker()
+    detections = run_tick(detector, tracker, 1000.0, {"1.2.3.4": 5})
+    assert detections == []
+
+
+def test_rate_threshold_triggers_detection():
+    detector = make_detector()
+    tracker = make_tracker()
+    detections = run_tick(detector, tracker, 1000.0, {"1.2.3.4": 30})
+    source_hits = [d for d in detections if d.scope == "source" and d.ip == "1.2.3.4"]
+    assert len(source_hits) == 1
+    assert source_hits[0].rate == 30.0
+    assert source_hits[0].threshold == 10.0
+    assert source_hits[0].reasons
+
+
+def test_outlier_rule_uses_all_sources_including_peers():
+    """Peers anchor the lower quartile near zero, so few loud attackers stand out."""
+    detector = make_detector()
+    tracker = make_tracker()
+    for peer in ("9.9.9.1", "9.9.9.2"):
+        tracker.record(
+            PacketEvent(src_ip="192.168.1.50", dst_ip=peer, dst_port=443, size=60), now=999
         )
-        
-        result = self.detector.detect_anomaly('192.168.1.1', features)
-        
-        self.assertIsInstance(result, DetectionResult)
-        self.assertIn(result.threat_level, ['low', 'medium', 'high', 'critical'])
-        
-    def test_baseline_update(self):
-        """Test baseline statistics update."""
-        features = TrafficFeatures(
-            request_rate=5.0,
-            request_count=50,
-            avg_packet_size=64.0,
-            unique_ports=2,
-            time_variance=0.1,
-            burst_score=0.1
-        )
-        
-        # Update baseline multiple times
-        for _ in range(15):
-            self.detector.update_baseline('192.168.1.1', features)
-            
-        # Check if baseline was created
-        self.assertIn('192.168.1.1', self.detector.baseline_stats)
-        baseline = self.detector.baseline_stats['192.168.1.1']
-        self.assertIn('avg_rate', baseline)
-        self.assertIn('std_rate', baseline)
+    rates = {"9.9.9.1": 1, "9.9.9.2": 1, "203.0.113.7": 40, "203.0.113.8": 40, "198.51.100.7": 40}
+    detections = run_tick(detector, tracker, 1000.0, rates)
+    flagged = {d.ip for d in detections if d.scope == "source"}
+    assert flagged == {"203.0.113.7", "203.0.113.8", "198.51.100.7"}
 
 
-if __name__ == '__main__':
-    unittest.main()
+def test_outlier_rule_raises_threshold_on_busy_networks():
+    """With many moderately loud sources, only the extreme one is flagged."""
+    detector = make_detector()
+    tracker = make_tracker()
+    rates = {f"10.0.0.{i}": 4 for i in range(8)}
+    rates["10.9.9.9"] = 80
+    detections = run_tick(detector, tracker, 1000.0, rates)
+    flagged = {d.ip for d in detections if d.scope == "source"}
+    assert flagged == {"10.9.9.9"}
+
+
+def test_global_detection_on_volume():
+    detector = make_detector()
+    tracker = make_tracker()
+    detections = run_tick(detector, tracker, 1000.0, {f"10.0.0.{i}": 15 for i in range(5)})
+    global_hits = [d for d in detections if d.scope == "global"]
+    assert len(global_hits) == 1
+    assert global_hits[0].rate == 75.0
+
+
+def test_global_detection_on_many_sources():
+    detector = make_detector(global_rate_threshold=10**6)
+    tracker = make_tracker()
+    detections = run_tick(detector, tracker, 1000.0, {f"10.0.0.{i}": 2 for i in range(10)})
+    assert [d for d in detections if d.scope == "global"]
+
+
+def test_baseline_does_not_absorb_the_attack():
+    """A sustained flood keeps triggering; the baseline only learns from quiet ticks."""
+    detector = make_detector()
+    tracker = make_tracker()
+    flagged = 0
+    for tick in range(40):
+        detections = run_tick(detector, tracker, 1000.0 + tick, {"1.2.3.4": 30})
+        flagged += any(d.ip == "1.2.3.4" for d in detections)
+    assert flagged == 40
+
+
+def test_baseline_adapts_after_attack_stops():
+    detector = make_detector()
+    tracker = make_tracker()
+    for tick in range(10):
+        run_tick(detector, tracker, 1000.0 + tick, {"1.2.3.4": 30})
+    run_tick(detector, tracker, 1100.0, {"1.2.3.4": 1})
+    detections = run_tick(detector, tracker, 1101.0, {"1.2.3.4": 1})
+    assert detections == []
+
+
+def test_peer_traffic_is_never_flagged():
+    detector = make_detector()
+    tracker = make_tracker()
+    tracker.record(
+        PacketEvent(src_ip="192.168.1.50", dst_ip="9.9.9.9", dst_port=443, size=60), now=999
+    )
+    detections = run_tick(detector, tracker, 1000.0, {"9.9.9.9": 50})
+    assert detections == []
+
+
+def test_threat_level_mapping():
+    assert threat_level(0.0) == "low"
+    assert threat_level(0.3) == "medium"
+    assert threat_level(0.6) == "high"
+    assert threat_level(0.9) == "critical"
+
+
+def test_statistics_shape():
+    detector = make_detector(ml_enabled=False)
+    stats = detector.statistics()
+    assert stats["ml_enabled"] is False
+    assert stats["baseline_ready"] is False
+    assert stats["ticks"] == 0
+
+
+def test_anomaly_model_trains_and_scores():
+    model = AnomalyModel()
+    model.MIN_SAMPLES = 50
+    normal = [1.0, 2.0, 0.1, 1.0, 1.0, 0.1]
+    model.observe([normal] * 60, now=0.0)
+    assert model.trained is True
+    outlier_score = model.score([9.0, 20.0, 0.9, 8.0, 9.0, 0.9])
+    normal_score = model.score(normal)
+    assert outlier_score is not None and outlier_score < 0
+    assert normal_score is not None and normal_score >= outlier_score
+
+
+def test_feature_vector_fields():
+    features = SourceFeatures(
+        ip="1.2.3.4",
+        events=10,
+        rate=2.0,
+        unsolicited_events=10,
+        unsolicited_rate=2.0,
+        bytes=600,
+        avg_size=60.0,
+        unique_ports=2,
+        peak_rate=10,
+        syn_ratio=1.0,
+        peer=False,
+        first_seen=0.0,
+        last_seen=1.0,
+        total_events=10,
+        total_bytes=600,
+    )
+    vector = feature_vector(features)
+    assert len(vector) == 6
+    assert all(value == value for value in vector)  # no NaNs

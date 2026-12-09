@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="Real-time DDoS detection and monitoring dashboard">
+    <meta name="theme-color" content="#0b1220">
+    <title>DDoS Detection Dashboard</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%9B%A1%EF%B8%8F%3C/text%3E%3C/svg%3E">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
+</head>
+<body>
+<header>
+    <div class="brand">
+        <span class="logo">&#128737;&#65039;</span>
+        <h1>DDoS Detection</h1>
+        <span class="badge" id="mode-badge">starting</span>
+    </div>
+    <div class="header-right">
+        <button id="theme-toggle" class="icon-btn" title="Toggle theme">
+            <span class="theme-icon dark">&#9790;</span>
+            <span class="theme-icon light">&#9728;</span>
+        </button>
+        <span class="muted">v{{ version }}</span>
+        <span id="connection" class="conn"><span class="dot"></span><span>connecting</span></span>
+    </div>
+</header>
+
+<main>
+    <section id="monitor-note" class="note hidden"></section>
+
+    <section class="cards">
+        <div class="card">
+            <div class="label">Total events</div>
+            <div class="value" id="stat-total-events">0</div>
+            <div class="sub" id="stat-total-bytes">0 B</div>
+        </div>
+        <div class="card">
+            <div class="label">All events/s</div>
+            <div class="value" id="stat-rate">0/s</div>
+            <div class="sub">includes replies from peers</div>
+        </div>
+        <div class="card">
+            <div class="label">Unsolicited events/s</div>
+            <div class="value" id="stat-unsolicited">0/s</div>
+            <div class="sub">traffic nobody here asked for</div>
+        </div>
+        <div class="card">
+            <div class="label">Active sources</div>
+            <div class="value" id="stat-sources">0</div>
+            <div class="sub">in the current window</div>
+        </div>
+        <div class="card">
+            <div class="label">Blocked</div>
+            <div class="value" id="stat-blocked">0</div>
+            <div class="sub">addresses on the blocklist</div>
+        </div>
+        <div class="card">
+            <div class="label">Detections</div>
+            <div class="value" id="stat-detections">0</div>
+            <div class="sub">since the last reset</div>
+        </div>
+    </section>
+
+    <section class="grid-2">
+        <div class="panel">
+            <h2>Traffic (events per second)</h2>
+            <div class="chart-box"><canvas id="traffic-chart"></canvas></div>
+        </div>
+        <div class="panel">
+            <h2>Recent detections</h2>
+            <ul id="alerts" class="alerts"><li class="empty">No detections yet</li></ul>
+        </div>
+    </section>
+
+    <section class="panel">
+        <div class="panel-head">
+            <h2>Sources</h2>
+            <div class="panel-actions">
+                <button id="export-btn">Export JSON</button>
+                <button id="refresh-btn">Refresh</button>
+                <button id="reset-btn" class="danger">Reset counters</button>
+            </div>
+        </div>
+        <div class="table-wrap">
+            <table>
+                <thead>
+                <tr>
+                    <th>Source</th>
+                    <th>Type</th>
+                    <th>Unsolicited e/s</th>
+                    <th>Peak e/s</th>
+                    <th>Ports</th>
+                    <th>Avg size</th>
+                    <th>SYN</th>
+                    <th>Total events</th>
+                    <th>Total bytes</th>
+                    <th>Last seen</th>
+                    <th>Actions</th>
+                </tr>
+                </thead>
+                <tbody id="connections-body">
+                <tr><td colspan="11" class="muted">No traffic observed yet</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </section>
+
+    <section class="panel">
+        <h2>Blocklist</h2>
+        <ul id="blocked-list" class="alerts"><li class="empty">No addresses blocked</li></ul>
+    </section>
+</main>
+
+<div id="toasts"></div>
+
+<script src="{{ url_for('static', filename='vendor/chart.umd.min.js') }}"></script>
+<script src="{{ url_for('static', filename='vendor/socket.io.min.js') }}"></script>
+<script src="{{ url_for('static', filename='js/dashboard.js') }}"></script>
+</body>
+</html>
