@@ -1,0 +1,146 @@
+# Build and release executables for Windows, macOS, and Linux
+
+name: Build & Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version tag (e.g., v2.1.0)'
+        required: false
+
+env:
+  PYTHON_VERSION: '3.12'
+
+jobs:
+  build:
+    name: Build ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            artifact: windows
+            ext: .exe
+          - os: macos-latest
+            artifact: macos
+            ext: .app
+          - os: ubuntu-latest
+            artifact: linux
+            ext: ''
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install system dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libpcap-dev
+
+      - name: Install system dependencies (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          brew install libpcap
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e .[gui]
+
+      - name: Build executable
+        run: python build_exe.py --onefile
+
+      - name: Rename artifact (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          mv dist/DDoS-Detection.exe dist/DDoS-Detection-Windows.exe
+
+      - name: Rename artifact (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          mv dist/DDoS-Detection dist/DDoS-Detection-Linux
+          chmod +x dist/DDoS-Detection-Linux
+
+      - name: Create ZIP (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          cd dist
+          zip -r DDoS-Detection-macOS.zip DDoS-Detection.app
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: |
+            dist/DDoS-Detection-*${{ matrix.ext }}
+            dist/DDoS-Detection-*.zip
+          retention-days: 7
+
+  release:
+    name: Create Release
+    needs: build
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/')
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Display structure of downloaded files
+        run: ls -R artifacts
+
+      - name: Get version
+        id: get_version
+        run: echo "VERSION=${GITHUB_REF#refs/tags/}" >> $GITHUB_OUTPUT
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v1
+        with:
+          name: DDoS Detection ${{ steps.get_version.outputs.VERSION }}
+          body: |
+            ## DDoS Detection System ${{ steps.get_version.outputs.VERSION }}
+
+            ### Downloads
+            - **Windows**: Download `DDoS-Detection-Windows.exe`
+            - **macOS**: Download `DDoS-Detection-macOS.zip`
+            - **Linux**: Download `DDoS-Detection-Linux`
+
+            ### What's Changed
+            See [CHANGELOG.md](https://github.com/Farenfv/DDoS-Detection/blob/main/CHANGELOG.md) for details.
+
+            ### System Requirements
+            - Windows 10/11 (64-bit)
+            - macOS 11+ (Intel or Apple Silicon)
+            - Linux (64-bit, with libpcap)
+
+            ### Quick Start
+            1. Download the executable for your platform
+            2. Run the executable
+            3. Open http://localhost:5000 in your browser
+            4. Use `--demo` flag for simulated traffic
+
+            For packet capture mode, run as Administrator (Windows) or with sudo (Linux/macOS).
+          files: |
+            artifacts/windows/DDoS-Detection-Windows.exe
+            artifacts/macos/DDoS-Detection-macOS.zip
+            artifacts/linux/DDoS-Detection-Linux
+          draft: false
+          prerelease: false

@@ -44,6 +44,29 @@ A **production-ready**, enterprise-grade DDoS (Distributed Denial of Service) de
 
 ## ⚡ Quick Start
 
+### 🖥️ **Desktop Application (Recommended)**
+
+Download the standalone executable for your platform:
+
+| Platform | Download |
+|----------|----------|
+| Windows | `DDoS-Detection-Windows.exe` |
+| macOS | `DDoS-Detection-macOS.zip` |
+| Linux | `DDoS-Detection-Linux` |
+
+See [Releases](https://github.com/Farenfv/DDoS-Detection/releases) for downloads.
+
+```bash
+# Windows
+DDoS-Detection-Windows.exe --demo
+
+# macOS
+./DDoS-Detection --demo
+
+# Linux
+./DDoS-Detection-Linux --demo
+```
+
 ### 🐳 **Docker (Recommended)**
 
 ```bash
@@ -233,6 +256,9 @@ DDoS-Detection/
 │   │   ├── monitor.py        # Network monitoring
 │   │   ├── service.py        # Detection service
 │   │   └── traffic.py        # Traffic tracking
+│   ├── gui/                  # Desktop GUI
+│   │   ├── app.py            # GUI entry point
+│   │   └── main_window.py    # Main window
 │   ├── web/                  # Web interface
 │   │   ├── app.py            # Flask application
 │   │   ├── events.py         # WebSocket events
@@ -244,6 +270,46 @@ DDoS-Detection/
 ├── docs/                     # Documentation
 ├── Dockerfile                # Docker image
 ├── docker-compose.yml        # Docker Compose config
+├── build_exe.py              # Build script for executables
 ├── pyproject.toml            # Project metadata
 └── requirements.txt          # Dependencies
 ```
+
+---
+
+## 🖥️ Desktop Application
+
+The desktop application provides a native GUI with:
+
+- **System tray integration** - Minimize to tray, background monitoring
+- **Real-time dashboard** - Live traffic statistics and detection alerts
+- **Source management** - Block/unblock IP addresses with one click
+- **Native notifications** - Desktop alerts for detections
+
+### Running from Source
+
+```bash
+# Install with GUI support
+pip install -e .[gui]
+
+# Run the desktop application
+ddos-detection-gui
+
+# Run with demo traffic
+ddos-detection-gui --demo
+```
+
+### Building Executables
+
+```bash
+# Build for current platform
+python build_exe.py
+
+# Build single executable file
+python build_exe.py --onefile
+
+# Clean and rebuild
+python build_exe.py --clean --onefile
+```
+
+---

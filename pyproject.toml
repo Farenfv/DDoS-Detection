@@ -42,6 +42,10 @@ dev = [
     "ruff>=0.4",
     "pip-audit>=2.7",
 ]
+gui = [
+    "PyQt6>=6.4",
+    "pyinstaller>=6.0",
+]
 
 [project.urls]
 Homepage = "https://github.com/Farenfv/DDoS-Detection"
@@ -51,6 +55,7 @@ Changelog = "https://github.com/Farenfv/DDoS-Detection/blob/main/CHANGELOG.md"
 
 [project.scripts]
 ddos-detection = "ddos_detection.__main__:main"
+ddos-detection-gui = "ddos_detection.gui.app:main"
 
 [tool.setuptools.packages.find]
 include = ["ddos_detection*"]
