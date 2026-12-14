@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ddos-detection"
-version = "2.0.0"
+version = "2.0.1"
 description = "Host-based DDoS detection with a real-time web dashboard"
 readme = "README.md"
 license = { text = "MIT" }
@@ -44,6 +44,9 @@ dev = [
 ]
 gui = [
     "PyQt6>=6.4",
+]
+# Only needed to build standalone executables (build_exe.py), not to run the GUI.
+build = [
     "pyinstaller>=6.0",
 ]
 

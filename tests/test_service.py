@@ -135,11 +135,61 @@ def test_detector_statistics_passthrough():
     assert stats["ml_enabled"] is True  # config default
 
 
-def test_record_event_uses_ingest_time_not_packet_time(service):
-    """Replayed packets carry historical timestamps but must be counted now."""
+def test_record_event_uses_ingest_time_not_packet_time():
+    """Replayed packets carry historical timestamps but must be counted now.
+
+    Uses the service's (fake) clock for ingest, so the snapshot at 1000.5
+    sees the event because it was recorded *at* 1000.x -- not because the
+    tracker counts buckets from the future.
+    """
+    service = make_service(clock=lambda: 1000.0)
     event = PacketEvent(
         src_ip="203.0.113.7", dst_ip="192.168.1.50", dst_port=80, size=60, timestamp=100.0
     )
     service._on_event(event)
     sources, _ = service.snapshot(now=1000.5)
     assert sources and sources[0].events == 1
+    # And a snapshot from *before* ingest must not see it.
+    earlier, _ = service.snapshot(now=999.5)
+    assert earlier == []
+
+
+def test_event_listener_receives_detections(service):
+    seen = []
+    service.add_event_listener(lambda event, payload: seen.append((event, payload)))
+    feed(service, "203.0.113.7", 30, now=1000.0)
+    service.analyze(now=1000.5)
+    detections = [payload for name, payload in seen if name == "detection"]
+    assert len(detections) == 1
+    assert detections[0]["ip"] == "203.0.113.7"
+    assert service.alerts_total == 1
+
+
+def test_analyze_returns_only_alerted_detections(service):
+    """Cooldown-suppressed detections are not 'raised as alerts'."""
+    feed(service, "203.0.113.7", 30, now=1000.0)
+    first = service.analyze(now=1000.5)
+    feed(service, "203.0.113.7", 30, now=1001.0)
+    second = service.analyze(now=1001.5)  # inside the 60s cooldown
+    assert len(first) == 1
+    assert second == []
+    assert len(service.alerts) == 1
+
+
+def test_block_negative_duration_rejected(service):
+    import pytest
+
+    from ddos_detection.utils.validators import ValidationError
+
+    with pytest.raises(ValidationError):
+        service.block("203.0.113.7", duration=-5)
+
+
+def test_overview_and_sources_single_snapshot(service):
+    feed(service, "203.0.113.7", 5, now=1000.0)
+    overview, sources = service.overview_and_sources(now=1000.5)
+    assert overview["active_sources"] == len(sources) == 1
+    assert overview["alerts_total"] == 0
+    service.reset()
+    # alerts_total is monotonic (Prometheus) even though the log is cleared
+    assert service.overview(now=1000.5)["alerts_total"] == 0

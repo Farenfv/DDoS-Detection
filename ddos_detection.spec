@@ -104,11 +104,14 @@ exe = EXE(
     icon=None,  # Add path to .ico file if available
 )
 
-# For macOS app bundle
+# For macOS app bundle.  NOTE: this spec builds a onefile executable
+# (binaries/datas go straight into EXE); build_exe.py defaults to --onedir
+# unless --onefile is passed.  Keep the bundle name in sync with
+# build_exe.py and release.yml ("DDoS-Detection.app").
 if sys.platform == "darwin":
     app = BUNDLE(
         exe,
-        name="DDoS Detection.app",
+        name="DDoS-Detection.app",
         icon=None,
         bundle_identifier="com.ddos-detection.app",
     )

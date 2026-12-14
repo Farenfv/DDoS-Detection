@@ -16,6 +16,7 @@ objects and hands them to a callback:
 from __future__ import annotations
 
 import logging
+import os
 import tempfile
 import threading
 import time
@@ -29,7 +30,6 @@ from ddos_detection.utils.logger import get_logger
 logger = get_logger(__name__)
 
 EventCallback = Callable[[PacketEvent], None]
-MonitorFactory = Callable[[str, Config, EventCallback], "Monitor"]
 
 # Give up on a back end after this many consecutive failures.
 MAX_FAILURES = 5
@@ -168,6 +168,11 @@ class PacketCaptureMonitor(Monitor):
         if self.error is not None:
             self.stop()
             raise MonitorError(self.error)
+        if not self._attempted.is_set():
+            # Thread hung before its first success/failure: that is a failed
+            # start, not a running capture.
+            self.stop()
+            raise MonitorError(f"Packet capture did not start within {self.STARTUP_TIMEOUT:.0f}s")
 
     def _run(self) -> None:
         from scapy.all import sniff
@@ -239,7 +244,7 @@ class ConnectionMonitor(Monitor):
 
         events: list[PacketEvent] = []
         for conn in connections:
-            if conn.status != psutil.CONN_ESTABLISHED or not conn.raddr:
+            if conn.status != psutil.CONN_ESTABLISHED or not conn.raddr or not conn.laddr:
                 continue
             if inbound_only and conn.laddr.port not in listening:
                 continue
@@ -384,6 +389,15 @@ class PcapReplayMonitor(Monitor):
 
         while not self._stop.is_set():
             previous: float | None = None
+            # Deadline pacing instead of Event.wait() per packet: a flood
+            # packet every ~0.4ms makes a wait() call per packet, and on
+            # Windows each tiny wait overshoots to the scheduler quantum
+            # (~5-15ms), throttling a 1600 pkt/s flood to ~190 pkt/s -- slow
+            # enough that demo rates never reach the detection threshold.
+            # Scheduling against a monotonic deadline batches the waits and
+            # the processing time counts toward the schedule.
+            started_at = time.monotonic()
+            scheduled_elapsed = 0.0  # sum of (capped) capture gaps, seconds
             with PcapReader(str(self.path)) as reader:
                 for packet in reader:
                     if self._stop.is_set():
@@ -392,10 +406,12 @@ class PcapReplayMonitor(Monitor):
                     if event is None:
                         continue
                     if self.speed > 0 and previous is not None:
-                        gap = min(
-                            max(event.timestamp - previous, 0.0) / self.speed, self.MAX_GAP_SECONDS
+                        scheduled_elapsed += min(
+                            max(event.timestamp - previous, 0.0),
+                            self.MAX_GAP_SECONDS * self.speed,
                         )
-                        if gap > 0 and self._stop.wait(gap):
+                        delay = started_at + scheduled_elapsed / self.speed - time.monotonic()
+                        if delay > 0.001 and self._stop.wait(delay):
                             return
                     previous = event.timestamp
                     self.packets_replayed += 1
@@ -412,11 +428,13 @@ class DemoMonitor(PcapReplayMonitor):
     mode = "demo"
 
     def __init__(self, config: Config, on_event: EventCallback) -> None:
-        path = Path(tempfile.gettempdir()) / "ddos-detection-demo.pcap"
+        # Per-process filename: a single shared temp path raced between
+        # concurrent instances and reused stale/corrupt captures forever.
+        path = Path(tempfile.gettempdir()) / f"ddos-detection-demo-{os.getpid()}.pcap"
         super().__init__(config, on_event, path, speed=1.0, loop=True)
 
     def start(self) -> None:
-        if not self.path.is_file():
+        if not self.path.is_file() or self.path.stat().st_size == 0:
             from ddos_detection.core.sample_traffic import write_sample_capture
 
             logger.info("Generating demo capture at %s", self.path)
@@ -430,7 +448,11 @@ class DemoMonitor(PcapReplayMonitor):
 
 
 def create_monitor(mode: str, config: Config, on_event: EventCallback) -> Monitor:
-    """Build the monitor for ``mode`` (see :data:`ddos_detection.config.MONITOR_MODES`)."""
+    """Build the monitor for ``mode`` (see :data:`ddos_detection.config.MONITOR_MODES`).
+
+    Raises:
+        ValueError: For an unknown mode.
+    """
     if mode == "capture":
         return PacketCaptureMonitor(config, on_event)
     if mode == "connections":

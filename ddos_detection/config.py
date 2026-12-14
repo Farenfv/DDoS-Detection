@@ -18,7 +18,7 @@ from typing import Any
 # Directory containing the package; runtime data (logs) lives next to it.
 BASE_DIR = Path(__file__).resolve().parent.parent
 
-MONITOR_MODES = ("auto", "capture", "connections", "pcap")
+MONITOR_MODES = ("auto", "capture", "connections", "pcap", "demo")
 TRAFFIC_DIRECTIONS = ("inbound", "all")
 LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
 

@@ -28,9 +28,8 @@ def clean() -> None:
         shutil.rmtree(DIST_DIR)
     if BUILD_DIR.exists():
         shutil.rmtree(BUILD_DIR)
-    spec_file = PROJECT_ROOT / "ddos_detection.spec"
-    if spec_file.exists():
-        spec_file.unlink()
+    # NOTE: ddos_detection.spec in the repo root is tracked in git; PyInstaller
+    # regenerates it on every build, so --clean must not delete it.
     print("Clean complete.")
 
 
@@ -40,11 +39,20 @@ def build(onefile: bool = False) -> int:
 
     # Ensure dependencies are installed
     print("Checking dependencies...")
-    subprocess.run(
-        [sys.executable, "-m", "pip", "install", "-e", ".[gui]"],
-        cwd=PROJECT_ROOT,
-        check=True,
-    )
+    try:
+        subprocess.run(
+            [sys.executable, "-m", "pip", "install", "-e", ".[gui,build]"],
+            cwd=PROJECT_ROOT,
+            check=True,
+        )
+    except subprocess.CalledProcessError as exc:
+        print(f"\n❌ Dependency install failed with code {exc.returncode}")
+        return exc.returncode or 1
+
+    # PyInstaller --add-data uses ';' on Windows and ':' elsewhere.
+    sep = ";" if platform.system() == "Windows" else ":"
+    templates = f"ddos_detection/web/templates{sep}ddos_detection/web/templates"
+    static = f"ddos_detection/web/static{sep}ddos_detection/web/static"
 
     # Build command
     cmd = [
@@ -56,9 +64,9 @@ def build(onefile: bool = False) -> int:
         "--windowed",  # No console window
         # Include data files
         "--add-data",
-        f"ddos_detection/web/templates{';' if platform.system() == 'Windows' else ':'}ddos_detection/web/templates",
+        templates,
         "--add-data",
-        f"ddos_detection/web/static{';' if platform.system() == 'Windows' else ':'}ddos_detection/web/static",
+        static,
         # Hidden imports
         "--hidden-import=ddos_detection",
         "--hidden-import=ddos_detection.gui.app",
@@ -93,12 +101,17 @@ def build(onefile: bool = False) -> int:
     result = subprocess.run(cmd, cwd=PROJECT_ROOT)
 
     if result.returncode == 0:
-        print(f"\n✅ Build successful!")
+        print("\n✅ Build successful!")
         print(f"Executable location: {DIST_DIR}")
-        if platform.system() == "Windows":
-            exe_path = DIST_DIR / "DDoS-Detection" / "DDoS-Detection.exe"
-        elif platform.system() == "Darwin":
+        # --onefile puts a bare executable in dist/; --onedir nests it.
+        if platform.system() == "Darwin" and not onefile:
             exe_path = DIST_DIR / "DDoS Detection.app"
+        elif onefile:
+            exe_path = DIST_DIR / "DDoS-Detection.exe"
+            if platform.system() != "Windows":
+                exe_path = DIST_DIR / "DDoS-Detection"
+        elif platform.system() == "Windows":
+            exe_path = DIST_DIR / "DDoS-Detection" / "DDoS-Detection.exe"
         else:
             exe_path = DIST_DIR / "DDoS-Detection" / "DDoS-Detection"
         if exe_path.exists():

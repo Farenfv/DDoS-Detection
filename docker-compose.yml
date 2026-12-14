@@ -14,6 +14,10 @@ services:
       # Web interface
       - WEB_HOST=0.0.0.0
       - WEB_PORT=5000
+      # Hosts accepted in the Host header: the Compose service name (so
+      # Prometheus can scrape /metrics), localhost (browser/healthcheck).
+      # Without this the default allowlist rejects Host: ddos-detection.
+      - ALLOWED_HOSTS=ddos-detection,localhost
       # Detection settings
       - RATE_THRESHOLD=100
       - GLOBAL_RATE_THRESHOLD=2000
@@ -66,7 +70,8 @@ services:
       - "3000:3000"
     environment:
       - GF_SECURITY_ADMIN_USER=admin
-      - GF_SECURITY_ADMIN_PASSWORD=ddos-admin
+      # Override via the GF_ADMIN_PASSWORD environment variable in production.
+      - GF_SECURITY_ADMIN_PASSWORD=${GF_ADMIN_PASSWORD:-ddos-admin}
       - GF_USERS_ALLOW_SIGN_UP=false
     volumes:
       - grafana-data:/var/lib/grafana

@@ -32,8 +32,6 @@ from ddos_detection.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
-THREAT_LEVELS = ("low", "medium", "high", "critical")
-
 
 def threat_level(confidence: float) -> str:
     """Map a 0..1 confidence to a threat level."""

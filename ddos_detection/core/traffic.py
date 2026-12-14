@@ -137,8 +137,18 @@ def _bump(
 ) -> None:
     bucket = buckets[-1] if buckets else None
     if bucket is None or bucket.second != second:
-        bucket = _Bucket(second)
-        buckets.append(bucket)
+        bucket = None
+        if buckets and second < buckets[-1].second:
+            # Out-of-order event (clock step, replay jitter): reuse the
+            # bucket for that second instead of appending a second,
+            # out-of-order bucket that summarising would misread.
+            for candidate in reversed(buckets):
+                if candidate.second == second:
+                    bucket = candidate
+                    break
+        if bucket is None:
+            bucket = _Bucket(second)
+            buckets.append(bucket)
     bucket.events += 1
     bucket.bytes += event.size
     if unsolicited:
@@ -152,12 +162,20 @@ def _bump(
                 bucket.ports.add(event.dst_port)
 
 
-def _summarize(buckets: deque[_Bucket], cutoff: int) -> tuple[int, int, int, int, int]:
-    """Return (events, unsolicited, bytes, syn, peak unsolicited/s) since ``cutoff``."""
+def _summarize(
+    buckets: deque[_Bucket], cutoff: int, upper: int | None = None
+) -> tuple[int, int, int, int, int]:
+    """Return (events, unsolicited, bytes, syn, peak unsolicited/s) in ``[cutoff, upper]``.
+
+    Buckets after ``upper`` ("future" buckets relative to a caller-supplied
+    ``now``) are excluded rather than silently counted, and out-of-range
+    buckets are skipped instead of terminating the scan, so bucket order
+    does not affect the result.
+    """
     events = unsolicited = size = syn = peak = 0
-    for bucket in reversed(buckets):
-        if bucket.second < cutoff:
-            break
+    for bucket in buckets:
+        if bucket.second < cutoff or (upper is not None and bucket.second > upper):
+            continue
         events += bucket.events
         unsolicited += bucket.unsolicited
         size += bucket.bytes
@@ -166,11 +184,11 @@ def _summarize(buckets: deque[_Bucket], cutoff: int) -> tuple[int, int, int, int
     return events, unsolicited, size, syn, peak
 
 
-def _ports(buckets: deque[_Bucket], cutoff: int) -> set[int]:
+def _ports(buckets: deque[_Bucket], cutoff: int, upper: int | None = None) -> set[int]:
     ports: set[int] = set()
-    for bucket in reversed(buckets):
-        if bucket.second < cutoff:
-            break
+    for bucket in buckets:
+        if bucket.second < cutoff or (upper is not None and bucket.second > upper):
+            continue
         if bucket.ports:
             ports |= bucket.ports
     return ports
@@ -181,7 +199,8 @@ class TrafficTracker:
 
     def __init__(self, config: Config, local_addresses: Iterable[str] = ()) -> None:
         self.config = config
-        self._lock = threading.Lock()
+        # RLock: record() re-enters via is_local()/add helpers under the lock.
+        self._lock = threading.RLock()
         # Ordered by most recent event so the quietest source is evicted first.
         self._sources: OrderedDict[str, _Source] = OrderedDict()
         self._global: deque[_Bucket] = deque(maxlen=config.history_window)
@@ -206,19 +225,22 @@ class TrafficTracker:
         except ValueError:
             logger.warning("Ignoring invalid local address %r", entry)
             return
-        if network not in self._local:
-            self._local.append(network)
+        with self._lock:
+            if network not in self._local:
+                self._local.append(network)
 
     @property
     def local_networks(self) -> tuple[str, ...]:
         """The addresses and networks considered to be this host."""
-        return tuple(str(network) for network in self._local)
+        with self._lock:
+            return tuple(str(network) for network in self._local)
 
     def is_local(self, address: str) -> bool:
         ip = _parse_ip(address)
         if ip is None:
             return False
-        return any(ip in network for network in self._local)
+        with self._lock:
+            return any(ip in network for network in self._local)
 
     # -- ingest -------------------------------------------------------------
 
@@ -320,14 +342,33 @@ class TrafficTracker:
         with self._lock:
             return len(self._sources)
 
+    def counters(self) -> tuple[int, int, int, int, dict[str, int]]:
+        """Consistent copy of the lifetime counters, taken under the lock.
+
+        Copying ``events_by_protocol`` without the lock (as overview() used
+        to) can raise ``RuntimeError: dictionary changed size during
+        iteration`` when a packet with a new protocol lands mid-copy.
+        """
+        with self._lock:
+            return (
+                self.total_events,
+                self.total_bytes,
+                self.outbound_events,
+                self.ignored_events,
+                dict(self.events_by_protocol),
+            )
+
     def snapshot(self, now: float | None = None) -> tuple[list[SourceFeatures], GlobalFeatures]:
         """Return per-source features for the current window, busiest first."""
         now = time.time() if now is None else now
         window = self.config.time_window
         cutoff = int(now) - window + 1
+        upper = int(now)
         with self._lock:
-            sources = [self._features(state, cutoff, window) for state in self._sources.values()]
-            events, unsolicited, size, syn, _ = _summarize(self._global, cutoff)
+            sources = [
+                self._features(state, cutoff, window, upper) for state in self._sources.values()
+            ]
+            events, unsolicited, size, syn, _ = _summarize(self._global, cutoff, upper)
         sources = [source for source in sources if source.events > 0]
         sources.sort(key=lambda source: source.unsolicited_rate, reverse=True)
         global_ = GlobalFeatures(
@@ -343,8 +384,10 @@ class TrafficTracker:
         return sources, global_
 
     @staticmethod
-    def _features(state: _Source, cutoff: int, window: int) -> SourceFeatures:
-        events, unsolicited, size, syn, peak = _summarize(state.buckets, cutoff)
+    def _features(
+        state: _Source, cutoff: int, window: int, upper: int | None = None
+    ) -> SourceFeatures:
+        events, unsolicited, size, syn, peak = _summarize(state.buckets, cutoff, upper)
         return SourceFeatures(
             ip=state.address,
             events=events,
@@ -353,7 +396,7 @@ class TrafficTracker:
             unsolicited_rate=unsolicited / window,
             bytes=size,
             avg_size=size / events if events else 0.0,
-            unique_ports=len(_ports(state.buckets, cutoff)),
+            unique_ports=len(_ports(state.buckets, cutoff, upper)),
             peak_rate=peak,
             syn_ratio=syn / unsolicited if unsolicited else 0.0,
             peer=state.peer,

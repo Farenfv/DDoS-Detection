@@ -142,15 +142,22 @@ def test_statistics_shape():
 
 
 def test_anomaly_model_trains_and_scores():
+    # Train on *varied* normal samples: 60 copies of one identical vector
+    # degenerate the forest (every score ~0), which made the old assertion
+    # pass via equality without showing any separation.
+    import random
+
+    rng = random.Random(42)
     model = AnomalyModel()
     model.MIN_SAMPLES = 50
-    normal = [1.0, 2.0, 0.1, 1.0, 1.0, 0.1]
-    model.observe([normal] * 60, now=0.0)
+    centre = [1.0, 2.0, 0.1, 1.0, 1.0, 0.1]
+    samples = [[value * rng.uniform(0.85, 1.15) for value in centre] for _ in range(300)]
+    model.observe(samples, now=0.0)
     assert model.trained is True
     outlier_score = model.score([9.0, 20.0, 0.9, 8.0, 9.0, 0.9])
-    normal_score = model.score(normal)
+    normal_score = model.score(centre)
     assert outlier_score is not None and outlier_score < 0
-    assert normal_score is not None and normal_score >= outlier_score
+    assert normal_score is not None and normal_score > outlier_score
 
 
 def test_feature_vector_fields():

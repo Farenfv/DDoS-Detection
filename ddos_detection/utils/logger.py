@@ -111,6 +111,12 @@ def get_logger(name: str) -> logging.Logger:
     """Return a child logger of the ``ddos_detection`` tree.
 
     Args:
-        name: Usually ``__name__``; only its last component is used.
+        name: Usually ``__name__``.  A fully qualified module name such as
+            ``ddos_detection.web.app`` is used as-is (taking only the last
+            component would make unrelated modules such as ``web.app`` and
+            ``gui.app`` share one logger); a bare name is placed under the
+            ``ddos_detection`` root.
     """
-    return logging.getLogger(f"{ROOT_NAME}.{name.rsplit('.', 1)[-1]}")
+    if name == ROOT_NAME or name.startswith(f"{ROOT_NAME}."):
+        return logging.getLogger(name)
+    return logging.getLogger(f"{ROOT_NAME}.{name}")

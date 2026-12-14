@@ -53,6 +53,8 @@ def main(argv: list[str] | None = None) -> int:
         config.web_host = args.host
     if args.port:
         config.web_port = args.port
+    if args.mode:
+        config.monitor_mode = args.mode
     if args.interface:
         config.interface = args.interface
     if args.pcap:
@@ -72,9 +74,15 @@ def main(argv: list[str] | None = None) -> int:
     setup_logging(config.log_level, config.log_file if config.log_to_file else None)
     logger = get_logger(__name__)
 
+    from ddos_detection.core.monitor import MonitorError
     from ddos_detection.web.app import create_app
 
-    app, socketio, service = create_app(config)
+    try:
+        app, socketio, service = create_app(config)
+    except (MonitorError, ValueError) as exc:
+        logger.error("Could not start monitoring: %s", exc)
+        print(f"error: could not start monitoring: {exc}", file=sys.stderr)
+        return 2
     logger.info("Dashboard: http://%s:%s", config.web_host, config.web_port)
     logger.info("Press Ctrl+C to stop")
     try:

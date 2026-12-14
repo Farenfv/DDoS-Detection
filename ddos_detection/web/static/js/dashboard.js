@@ -161,7 +161,7 @@ function renderOverview() {
       note.classList.remove("hidden");
       note.classList.add("error");
     } else if (overview.mode === "demo") {
-      note.textContent = "Demo replay active: generated traffic repeats every 20 seconds; the simulated attack starts 10 seconds in.";
+      note.textContent = "Demo replay active: generated traffic repeats every 30 seconds; the simulated attack starts 8 seconds in.";
       note.classList.remove("hidden");
       note.classList.remove("error");
     } else if (overview.mode === "pcap") {
@@ -183,19 +183,21 @@ function renderConnections(sources) {
   if (!sources.length) {
     const row = body.insertRow();
     const cell = row.insertCell();
-    cell.colSpan = 10;
+    cell.colSpan = 11;
     cell.className = "muted";
     cell.textContent = "No traffic observed yet";
     return;
   }
   for (const source of sources) {
     const row = body.insertRow();
-    row.insertCell().outerHTML = `<td class="ip">${escapeHtml(source.ip)}</td>`;
-    row.insertCell().outerHTML = source.blocked
-      ? '<td><span class="tag blocked">blocked</span></td>'
-      : source.peer
-        ? '<td><span class="tag peer">peer</span></td>'
-        : '<td><span class="tag unsolicited">unsolicited</span></td>';
+    const ipCell = row.insertCell();
+    ipCell.className = "ip";
+    ipCell.textContent = source.ip;
+    const typeCell = row.insertCell();
+    const tag = document.createElement("span");
+    tag.className = source.blocked ? "tag blocked" : source.peer ? "tag peer" : "tag unsolicited";
+    tag.textContent = source.blocked ? "blocked" : source.peer ? "peer" : "unsolicited";
+    typeCell.appendChild(tag);
     row.insertCell().textContent = source.unsolicited_rate.toFixed(1);
     row.insertCell().textContent = source.peak_rate;
     row.insertCell().textContent = source.unique_ports;
@@ -213,12 +215,6 @@ function renderConnections(sources) {
     button.dataset.action = source.blocked ? "unblock" : "block";
     actions.appendChild(button);
   }
-}
-
-function escapeHtml(text) {
-  return String(text).replace(/[&<>"']/g, (char) => ({
-    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
-  }[char]));
 }
 
 async function loadConnections() {
@@ -307,7 +303,9 @@ function renderAlerts() {
 }
 
 function addAlert(alert) {
-  state.alerts.unshift({ ...alert, timestamp: Date.now() / 1000 });
+  // Keep the server's detection timestamp; only fall back to now if absent.
+  const stamped = alert && alert.timestamp ? alert : { ...alert, timestamp: Date.now() / 1000 };
+  state.alerts.unshift(stamped);
   state.alerts = state.alerts.slice(0, 50);
   renderAlerts();
 }

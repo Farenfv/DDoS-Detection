@@ -67,6 +67,33 @@ def test_reset_endpoint(client):
     assert response.get_json()["total_events"] == 0
 
 
+def test_unblock_not_blocked_ip(client):
+    """Regression: unblocking an address that is not blocked dereferenced
+    None (entry.ip) and returned a 500 instead of removed=false."""
+    response = post(client, "/api/unblock", {"ip": "203.0.113.42"})
+    assert response.status_code == 200
+    assert response.get_json() == {"ip": "203.0.113.42", "removed": False}
+
+
+def test_block_local_address_explained(client):
+    response = post(client, "/api/block", {"ip": "127.0.0.1"})
+    assert response.status_code == 400
+    assert "cannot be blocked" in response.get_json()["error"]
+
+
+def test_health_degraded_returns_503(client):
+    # No monitor was started in the fixture, so the service is degraded;
+    # load balancers keying on the status code must see that.
+    response = get(client, "/api/health")
+    assert response.status_code == 503
+    assert response.get_json()["status"] == "degraded"
+
+
+def test_secret_key_honoured(app):
+    # create_app must propagate Config.secret_key to Flask (was dead config).
+    assert app.config["SECRET_KEY"]
+
+
 def test_metrics_endpoint(app):
     from ddos_detection.config import Config
 
@@ -152,6 +179,7 @@ def test_socketio_connect_receives_state(socketio, app):
     assert "state" in events
     state = next(entry["args"][0] for entry in received if entry["name"] == "state")
     assert "overview" in state and "history" in state
+    client.disconnect()
 
 
 def test_socketio_receives_detection_broadcast(socketio, app, service):
@@ -167,3 +195,4 @@ def test_socketio_receives_detection_broadcast(socketio, app, service):
     service.analyze(now=1000.5)
     events = [entry["name"] for entry in client.get_received()]
     assert "detection" in events  # stats only flow from the analysis loop thread
+    client.disconnect()

@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import json
+import threading
+import time
 from pathlib import Path
 from typing import Any
 
-from flask import Flask, Response, abort, jsonify, render_template, request
+from flask import Flask, Response, abort, jsonify, make_response, render_template, request
 from flask_socketio import SocketIO
 
 from ddos_detection import __version__
@@ -52,6 +55,8 @@ class Metrics:
             "ddos_blocked_sources", "Currently blocked sources", registry=self.registry
         )
         self._last: dict[str, int] = {}
+        # Concurrent scrapes must not both count the same delta.
+        self._lock = threading.Lock()
 
     def update(self, service: DetectionService) -> Response | None:
         if not self.enabled:
@@ -60,15 +65,18 @@ class Metrics:
 
         overview = service.overview()
         total, outbound = overview["total_events"], overview["outbound_events"]
-        self._events_total.inc(max(total - self._last.get("events", total), 0))
-        self._outbound_total.inc(max(outbound - self._last.get("outbound", outbound), 0))
-        self._detections_total.inc(max(overview["alerts_count"] - self._last.get("alerts", 0), 0))
-        self._last = {"events": total, "outbound": outbound, "alerts": overview["alerts_count"]}
-
-        self._sources.set(overview["active_sources"])
-        self._unsolicited_rate.set(overview["global"]["unsolicited_rate"])
-        self._blocked.set(overview["blocked_count"])
-        return Response(generate_latest(self.registry), mimetype=CONTENT_TYPE_LATEST)
+        # alerts_total is monotonic; alerts_count (log length) drops on
+        # reset/cap and would corrupt the delta.
+        alerts_total = overview.get("alerts_total", overview["alerts_count"])
+        with self._lock:
+            self._events_total.inc(max(total - self._last.get("events", total), 0))
+            self._outbound_total.inc(max(outbound - self._last.get("outbound", outbound), 0))
+            self._detections_total.inc(max(alerts_total - self._last.get("alerts", 0), 0))
+            self._last = {"events": total, "outbound": outbound, "alerts": alerts_total}
+            self._sources.set(overview["active_sources"])
+            self._unsolicited_rate.set(overview["global"]["unsolicited_rate"])
+            self._blocked.set(overview["blocked_count"])
+            return Response(generate_latest(self.registry), mimetype=CONTENT_TYPE_LATEST)
 
 
 def create_app(
@@ -97,6 +105,8 @@ def create_app(
         static_folder=str(web_dir / "static"),
     )
     app.config["DDOS_CONFIG"] = config
+    # Honour SECRET_KEY: without this the generated/loaded key was dead config.
+    app.config["SECRET_KEY"] = config.secret_key
     app.json.sort_keys = False
 
     allowed_origins = register_security(app, config)
@@ -172,7 +182,7 @@ def _register_routes(app: Flask, service: DetectionService, metrics: Metrics) ->
 
     @app.route("/api/detections")
     def detections() -> Any:
-        return jsonify({"detections": list(service.alerts)})
+        return jsonify({"detections": service.recent_alerts()})
 
     @app.route("/api/blocked")
     def blocked() -> Any:
@@ -184,13 +194,16 @@ def _register_routes(app: Flask, service: DetectionService, metrics: Metrics) ->
         ip = payload.get("ip")
         if ip is None:
             abort(400, description="Request body must include an 'ip' field")
+        # Validate first so the error says *why*: bad syntax vs. an address
+        # the service refuses to block (this host, loopback, unspecified).
+        ip = normalize_ip(ip)
         entry = service.block(
             ip,
             reason=str(payload.get("reason", "manual"))[:200],
             duration=parse_duration(payload.get("duration"), default=0),
         )
         if entry is None:
-            raise ValidationError(f"{ip!r} is not a valid IP address")
+            raise ValidationError(f"{ip!r} cannot be blocked (local or loopback address)")
         return jsonify(entry.to_dict())
 
     @app.route("/api/unblock", methods=["POST"])
@@ -198,8 +211,11 @@ def _register_routes(app: Flask, service: DetectionService, metrics: Metrics) ->
         payload = request.get_json(silent=True) or {}
         if not payload.get("ip"):
             abort(400, description="Request body must include an 'ip' field")
-        entry = service.unblock(normalize_ip(payload["ip"]))
-        return jsonify({"ip": entry.ip, "removed": entry is not None})
+        ip = normalize_ip(payload["ip"])
+        entry = service.unblock(ip)
+        # ``entry`` is None when the address was not blocked; report the
+        # requested address instead of dereferencing None (was a 500).
+        return jsonify({"ip": ip, "removed": entry is not None})
 
     @app.route("/api/reset", methods=["POST"])
     def reset() -> Any:
@@ -218,15 +234,14 @@ def _register_routes(app: Flask, service: DetectionService, metrics: Metrics) ->
         """Health check endpoint for load balancers and monitoring."""
         overview = service.overview()
         monitor_healthy = service.monitor is not None and service.monitor.alive
-        detector_ready = service.detector.baseline_ready
+        detector_stats = service.detector_statistics()
 
-        status = "healthy"
-        if not monitor_healthy:
-            status = "degraded"
-        elif service.monitor_error:
-            status = "degraded"
+        status = "degraded" if not monitor_healthy or service.monitor_error else "healthy"
 
-        return jsonify({
+        # 503 when degraded so load balancers / HTTP health checks that key
+        # on the status code don't treat a dead monitor as healthy.  (The
+        # Docker HEALTHCHECK deliberately probes /api/status, which stays 200.)
+        body = {
             "status": status,
             "monitor": {
                 "mode": service.mode,
@@ -234,23 +249,21 @@ def _register_routes(app: Flask, service: DetectionService, metrics: Metrics) ->
                 "error": service.monitor_error,
             },
             "detector": {
-                "ready": detector_ready,
-                "ml_enabled": service.detector._model is not None,
-                "ml_trained": service.detector._model.trained if service.detector._model else False,
+                "ready": detector_stats["baseline_ready"],
+                "ml_enabled": detector_stats["ml_enabled"],
+                "ml_trained": detector_stats["ml_trained"],
             },
             "uptime": overview["uptime"],
             "version": __version__,
-        })
+        }
+        return jsonify(body), 200 if status == "healthy" else 503
 
     @app.route("/api/export/detections")
     def export_detections() -> Any:
         """Export detections as JSON for external analysis."""
-        from flask import make_response
-        import json
-
         data = {
-            "exported_at": service._clock(),
-            "detections": list(service.alerts),
+            "exported_at": time.time(),
+            "detections": service.recent_alerts(),
         }
 
         response = make_response(json.dumps(data, indent=2))
@@ -261,15 +274,12 @@ def _register_routes(app: Flask, service: DetectionService, metrics: Metrics) ->
     @app.route("/api/export/traffic")
     def export_traffic() -> Any:
         """Export traffic history as JSON for external analysis."""
-        from flask import make_response
-        import json
-
         seconds = parse_duration(
             request.args.get("seconds", ""), default=service.config.history_window
         )
 
         data = {
-            "exported_at": service._clock(),
+            "exported_at": time.time(),
             "window_seconds": seconds or service.config.history_window,
             "history": service.traffic_history(seconds or service.config.history_window),
         }

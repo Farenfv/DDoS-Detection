@@ -74,6 +74,14 @@ def test_time_window_must_not_exceed_history():
         Config(time_window=100, history_window=10).validate()
 
 
+def test_demo_mode_is_valid():
+    """Regression: 'demo' was missing from MONITOR_MODES, so --demo and
+    MONITOR_MODE=demo (and the GUI's demo flag) all failed validation."""
+    Config(monitor_mode="demo").validate()
+    config = Config.from_env({"MONITOR_MODE": "demo"})
+    assert config.monitor_mode == "demo"
+
+
 def test_pcap_mode_requires_existing_file(tmp_path):
     missing = tmp_path / "missing.pcap"
     with pytest.raises(ConfigError, match="PCAP_FILE"):

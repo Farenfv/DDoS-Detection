@@ -77,16 +77,24 @@ class HostAllowlist:
         return names
 
 
+def _origin_host(name: str) -> str:
+    """Bracket bare IPv6 literals so origins look like ``http://[::1]:5000``."""
+    if ":" in name and not name.startswith("["):
+        return f"[{name}]"
+    return name
+
+
 def allowed_origins(config: Config, allowlist: HostAllowlist) -> list[str] | str:
     """Origins allowed to call the API and open the WebSocket."""
     if allowlist.disabled:
         return "*"
     origins: set[str] = set(config.cors_origins)
     for name in allowlist.names():
-        origins.add(f"http://{name}:{config.web_port}")
-        origins.add(f"https://{name}:{config.web_port}")
-        origins.add(f"http://{name}")  # default port is omitted in Origin
-        origins.add(f"https://{name}")
+        host = _origin_host(name)
+        origins.add(f"http://{host}:{config.web_port}")
+        origins.add(f"https://{host}:{config.web_port}")
+        origins.add(f"http://{host}")  # default port is omitted in Origin
+        origins.add(f"https://{host}")
     return sorted(origins)
 
 
