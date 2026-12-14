@@ -126,7 +126,9 @@ def test_sample_capture_replay(tmp_path):
     config = make_config()
     monitor = PcapReplayMonitor(config, events.append, path, speed=0)  # no pacing
     monitor.start()
-    assert wait_until(lambda: len(events) >= summary["packets"]), monitor.error
+    # Generous timeout: replay dissects 22k scapy packets, and under
+    # coverage instrumentation on shared CI runners that exceeds 15s.
+    assert wait_until(lambda: len(events) >= summary["packets"], timeout=60.0), monitor.error
     monitor.stop(timeout=10.0)
     assert len(events) == summary["packets"]
     inbound = [event for event in events if event.dst_ip == LOCAL_ADDRESS]
@@ -165,7 +167,7 @@ def test_replay_loop_repeats(tmp_path):
     config = make_config()
     monitor = PcapReplayMonitor(config, events.append, path, speed=0, loop=True)
     monitor.start()
-    assert wait_until(lambda: monitor.loops_completed >= 2), monitor.error
+    assert wait_until(lambda: monitor.loops_completed >= 2, timeout=60.0), monitor.error
     monitor.stop(timeout=10.0)
     assert monitor.loops_completed >= 2
     assert len(events) >= 2 * summary_count(path)
