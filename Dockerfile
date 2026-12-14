@@ -3,7 +3,7 @@ FROM python:3.12-slim
 
 # Labels for container metadata
 LABEL org.opencontainers.image.title="DDoS Detection System"
-LABEL org.opencontainers.image.description="Host-based DDoS detection with real-time web dashboard"
+LABEL org.opencontainers.image.description="Host-based DDoS detection with real-time web dashboard and desktop GUI"
 LABEL org.opencontainers.image.source="https://github.com/Farenfv/DDoS-Detection"
 LABEL org.opencontainers.image.authors="Farenfv"
 

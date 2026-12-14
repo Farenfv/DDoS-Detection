@@ -5,7 +5,7 @@ All notable changes to the DDoS Detection System will be documented in this file
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [2.0.1] - 2026-12-13
+## [2.1.0] - 2026-12-13
 
 ### Fixed
 - **Desktop GUI was effectively broken** and is now wired up end to end:
@@ -50,7 +50,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Host guard, Grafana password is env-overridable, and the missing
   `docs/grafana-dashboard.json` was added; `build_exe.py --clean` no longer
   deletes the tracked spec file, `--onefile` paths are reported correctly, and
-  the release workflow's macOS step zips the actual onefile binary.
+  the release workflow's macOS step zips the actual onefile binary; and
+  `build_exe.py` status prints are ASCII-only (an emoji print crashed the
+  Windows release build on its cp1252 console *after* PyInstaller succeeded,
+  which is why the first v2.1.0 tag never published a release).
 
 ### Added
 - `DetectionService.add_event_listener()` / `remove_event_listener()` and

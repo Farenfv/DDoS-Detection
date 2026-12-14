@@ -46,7 +46,11 @@ def build(onefile: bool = False) -> int:
             check=True,
         )
     except subprocess.CalledProcessError as exc:
-        print(f"\n❌ Dependency install failed with code {exc.returncode}")
+        # NOTE: keep status prints ASCII-only.  The Windows release runner's
+        # cp1252 console crashed build_exe.py *after* a successful PyInstaller
+        # build when it tried to print an emoji (UnicodeEncodeError), which
+        # is why the v2.1.0 release never published.
+        print(f"\n[ERROR] Dependency install failed with code {exc.returncode}")
         return exc.returncode or 1
 
     # PyInstaller --add-data uses ';' on Windows and ':' elsewhere.
@@ -101,7 +105,7 @@ def build(onefile: bool = False) -> int:
     result = subprocess.run(cmd, cwd=PROJECT_ROOT)
 
     if result.returncode == 0:
-        print("\n✅ Build successful!")
+        print("\n[OK] Build successful!")
         print(f"Executable location: {DIST_DIR}")
         # --onefile puts a bare executable in dist/; --onedir nests it.
         if platform.system() == "Darwin" and not onefile:
@@ -117,7 +121,7 @@ def build(onefile: bool = False) -> int:
         if exe_path.exists():
             print(f"Run: {exe_path}")
     else:
-        print(f"\n❌ Build failed with code {result.returncode}")
+        print(f"\n[ERROR] Build failed with code {result.returncode}")
 
     return result.returncode
 
